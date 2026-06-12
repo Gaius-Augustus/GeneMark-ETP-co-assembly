@@ -52,6 +52,7 @@ my $penalty;             # if the variable is "undefined", then run ETP in maski
 
 my $local = '';          # input data processing modifier
 my $bam = '';            # input data processing modifier
+my $long_bam = '';       # input data processing modifier; single long-read (e.g. minimap2) BAM file
 my $softmask = '';       # input data processing modifier
 
 my $cores = 64;
@@ -86,6 +87,7 @@ Usage() if ( @ARGV < 1 );
 ParseCMD();
 CheckInstallation() if $debug;
 LoadConfig($cfg);
+die "error, no RNA-Seq input found: provide 'rnaseq_sets' in --cfg (short reads) and/or --long_bam (long reads)\n" if ( !@rnaseq_sets and !$long_bam );
 ReportConfig($cfg) if $debug;
 Start() if $verbose;
 
@@ -581,6 +583,7 @@ sub ReportConfig
 	print "# softmask: ". $softmask ."\n";
 	print "# local: ". $local ."\n";
 	print "# bam: ". $bam ."\n";
+	print "# long_bam: ". $long_bam ."\n";
 	print "# force: ". $force ."\n";
         print "# cores: ". $cores ."\n";
         print "# clean: ". $clean ."\n";
@@ -625,6 +628,8 @@ sub Usage
 	print "               RNA-Seq ID's are taken from --cfg file\n";
 	print "  --bam [$bam]   folder where reads-to-genome alignments in BAM format are located; by default BAM files are created by ETP\n";
 	print "             BAM files must be sorted; BAM file must be compatible with StringTie2 software; BAM file ID's are taken from --cfg file\n";
+	print "  --long_bam [$long_bam]   single sorted BAM file with long-read RNA-Seq alignments (e.g. from minimap2)\n";
+	print "             if set, StringTie is run in --mix mode combining short-read and long-read alignments\n";
 	print "  --paper [$paper]   select subset of input FASTA records as it is described in ETP publication [1]\n";
 	print "                by default [0] all the input FASTA records are used in ETP\n";
 	print "\nRun:\n\n";
@@ -654,6 +659,7 @@ sub ParseCMD
 		'softmask'    => \$softmask,
 		'local=s'     => \$local,
 		'bam=s'       => \$bam,
+		'long_bam=s'  => \$long_bam,
 		'cores=i'     => \$cores,
 		'clean'       => \$clean,
 		'force'       => \$force,
@@ -704,6 +710,12 @@ sub ParseCMD
 	{
 		StopIfNotFound($bam);
 		$bam = abs_path($bam);
+	}
+
+	if ($long_bam)
+	{
+		StopIfNotFound($long_bam);
+		$long_bam = abs_path($long_bam);
 	}
 }
 # -------------
@@ -965,6 +977,16 @@ sub CreateIntronHints
 		}
 		$manager->wait_all_children;
 
+		if ( $long_bam )
+		{
+			my $out_hints = "bam2hints_long.gff";
+			if ( CreateThis($out_hints) )
+			{
+				StopIfNotFound($long_bam);
+				system("$bin/bam2hints --intronsonly --in=$long_bam --out=$out_hints");
+			}
+		}
+
 		if ( CreateThis("bam2hints_merged.gff") )
 		{
 			my @files = ();
@@ -972,7 +994,9 @@ sub CreateIntronHints
 			{
 				push @files, "bam2hints_". $set .".gff";
 			}
-		
+
+			push @files, "bam2hints_long.gff" if $long_bam;
+
 			JoinIntronsGFF( "bam2hints_merged.gff", \@files );
 		}
 
@@ -1040,28 +1064,47 @@ sub AssembleTrans
 
 	if ( CreateThis("transcripts_merged.gff") )
 	{
-		foreach my $set ( @rnaseq_sets )
+		if ( !@rnaseq_sets and $long_bam )
 		{
-			my $in_bam = "$workdir/rnaseq/hisat2/mapping_". $set .".bam";
-			StopIfNotFound($in_bam);
-
-			my $out_gff = "transcripts_". $set .".gff";
-			$gff_list .= $out_gff ." ";
-
-			print "# working on $set\n" if $verbose;
-			if ( CreateThis($out_gff) )
-			{
-			    system("stringtie -p $cores -o $out_gff $in_bam");
-			}
-			else
-			{
-				print "# reusing transcript assembly: $out_gff\n" if $verbose;
-			}
+			# long-read only mode: run StringTie in long-read mode (-L)
+			print "# long-read only assembly\n" if $verbose;
+			StopIfNotFound($long_bam);
+			system("stringtie -L -p $cores -o transcripts_merged.gff $long_bam");
 		}
-
-		if ( CreateThis("transcripts_merged.gff") )
+		else
 		{
-			system("stringtie --merge -o transcripts_merged.gff $gff_list");
+			foreach my $set ( @rnaseq_sets )
+			{
+				my $in_bam = "$workdir/rnaseq/hisat2/mapping_". $set .".bam";
+				StopIfNotFound($in_bam);
+
+				my $out_gff = "transcripts_". $set .".gff";
+				$gff_list .= $out_gff ." ";
+
+				print "# working on $set\n" if $verbose;
+				if ( CreateThis($out_gff) )
+				{
+				    if ($long_bam)
+				    {
+				        # StringTie --mix expects the short-read BAM first, then the long-read BAM
+				        StopIfNotFound($long_bam);
+				        system("stringtie --mix -p $cores -o $out_gff $in_bam $long_bam");
+				    }
+				    else
+				    {
+				        system("stringtie -p $cores -o $out_gff $in_bam");
+				    }
+				}
+				else
+				{
+					print "# reusing transcript assembly: $out_gff\n" if $verbose;
+				}
+			}
+
+			if ( CreateThis("transcripts_merged.gff") )
+			{
+				system("stringtie --merge -o transcripts_merged.gff $gff_list");
+			}
 		}
 	}
 	else
@@ -1086,7 +1129,7 @@ sub MapRNASeq
 	MkDir("$workdir/rnaseq/hisat2");
 	ChDir("$workdir/rnaseq/hisat2");
 
-	if ( !$bam and CreateThis("genome.1.ht2") )
+	if ( !$bam and @rnaseq_sets and CreateThis("genome.1.ht2") )
 	{
 		print "# building genome index\n" if $verbose;
 		system("hisat2-build --quiet -p $cores $workdir/data/genome.fasta genome");
