@@ -199,10 +199,17 @@ sub ExonPhase
 {
 	my( $name_out ) = @_;
 	
-	my $ph0 = $phase{'1'};
-	my $ph1 = $phase{'2'};
-	my $ph2 = $phase{'3'};
+	my $ph0 = $phase{'1'} // 0;
+	my $ph1 = $phase{'2'} // 0;
+	my $ph2 = $phase{'3'} // 0;
 	my $ph = $ph0 + $ph1 + $ph2;
+
+	# too few introns in the training set: keep the phases of the input model
+	if ( !$ph0 or !$ph1 or !$ph2 )
+	{
+		KeepInputModel( $name_out, "exon phases", "introns of phase 0, 1, 2: $ph0 $ph1 $ph2" );
+		return;
+	}
 
 	my @arr;
 	$arr[0] = sprintf("%.3f", ($ph0/$ph)*($ph0/$ph) );
@@ -284,6 +291,12 @@ sub Transition_I_vs_T
 
 		$sum_obs += ( $key * $hash_introns_genes{$key} );
 		$count_obs += $hash_introns_genes{$key};
+	}
+	# no multi-exon gene in the training set: keep the transitions of the input model
+	if ( $sum_obs == 0 )
+	{
+		KeepInputModel( $name_out, "internal vs terminal exon transitions", "no multi-exon gene longer than $min_gene_length" );
+		return;
 	}
 	$value1 = 1 - $count_obs/$sum_obs;
 
@@ -430,6 +443,18 @@ sub Transition_S_vs_M
 		}
 	}
 	
+	$s_vs_m{'m'} //= 0;
+	$s_vs_m{'s'} //= 0;
+
+	# no single-exon or no multi-exon gene above the length limit: keep the transitions of
+	# the input model (a probability of zero would forbid that kind of gene)
+	if ( !$s_vs_m{'m'} or !$s_vs_m{'s'} )
+	{
+		KeepInputModel( $name_out, "single vs multi-exon gene transitions",
+			"exons longer than $min_s_vs_m in single-exon and multi-exon genes: $s_vs_m{'s'} $s_vs_m{'m'}" );
+		return;
+	}
+
 	$s_vs_m{'mp'} = $s_vs_m{'m'} /( $s_vs_m{'m'} + $s_vs_m{'s'} );
 	$s_vs_m{'sp'} = $s_vs_m{'s'} /( $s_vs_m{'m'} + $s_vs_m{'s'} );
 	
@@ -441,6 +466,17 @@ sub Transition_S_vs_M
 	close $TR;
 	
 	print "SvsM  $s_vs_m{'sp'} vs $s_vs_m{'mp'}\n" if $v;
+}
+# ------------------------------------------------
+# Too little training data for a parameter (short sequences, few genes): no output
+# file is written and build_mod.pl keeps the value of its input model (--def), that
+# is the model of the previous iteration.
+sub KeepInputModel
+{
+	my( $name_out, $what, $why ) = @_;
+
+	unlink $name_out if ( -e $name_out );
+	print "warning, too little training data for the $what ($why), the values of the previous model are kept\n";
 }
 # ------------------------------------------------
 sub SingleDuration

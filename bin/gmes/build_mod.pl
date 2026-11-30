@@ -409,6 +409,13 @@ sub UpdateTransition_I_T
 {
 	my( $name, $ref ) = @_;
 	my %hash;
+
+	# not written by parse_set.pl when the training set is too small: keep the input model
+	if ( ! -e $name )
+	{
+		print "warning, $name not found, the internal vs terminal exon transitions of the input model are kept\n";
+		return;
+	}
 	LoadMod( \%hash, $name );	
 	$ref->{'ToInternalExon'} = $hash{'ToInternalExon'};
 	$ref->{'ToTerminalExon'} = $hash{'ToTerminalExon'};
@@ -418,6 +425,13 @@ sub UpdateTransition_S_M
 {
 	my( $name, $ref ) = @_;
 	my %hash;
+
+	# not written by parse_set.pl when the training set is too small: keep the input model
+	if ( ! -e $name )
+	{
+		print "warning, $name not found, the single vs multi-exon gene transitions of the input model are kept\n";
+		return;
+	}
 	LoadMod( \%hash, $name );	
 	$ref->{'ToSingleGene'} = $hash{'ToSingleGene'};
 	$ref->{'ToMultiGene'}  = $hash{'ToMultiGene'};
@@ -427,6 +441,13 @@ sub UpdateExonPhase
 {
 	my( $name, $ref ) = @_;
 	my %hash;
+
+	# not written by parse_set.pl when the training set is too small: keep the input model
+	if ( ! -e $name )
+	{
+		print "warning, $name not found, the exon phases of the input model are kept\n";
+		return;
+	}
 	LoadMod( \%hash, $name );
 	$ref->{'INITIAL_EXON_PHASE'}  = $hash{'INITIAL_EXON_PHASE'};
 	$ref->{'TERMINAL_EXON_PHASE'} = $hash{'TERMINAL_EXON_PHASE'};
